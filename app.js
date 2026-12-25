@@ -427,9 +427,9 @@ canvas.addEventListener('pointerdown',e=>{
     return;
   }
   if(activeTool==='erase'){
-    const m=markerNear(p);if(m){markers=markers.filter(x=>x.id!==m.id);selectedMarkerId=null;renderMarkerList();hideMarkerEditor();drawCanvas();return}
+    const m=markerNear(p);if(m){markers=markers.filter(x=>x.id!==m.id);markPlannerDirty();selectedMarkerId=null;renderMarkerList();hideMarkerEditor();drawCanvas();return}
     const o=obstacleNear(p);if(o){deleteObstacleById(o.id);drawCanvas();return}
-    const s=strokeNear(p);if(s){strokes=strokes.filter(x=>x.id!==s.id);drawCanvas()}return;
+    const s=strokeNear(p);if(s){strokes=strokes.filter(x=>x.id!==s.id);markPlannerDirty();drawCanvas()}return;
   }
   if(activeTool!=='planned'&&activeTool!=='actual')return;
   canvas.setPointerCapture(e.pointerId);drawing=true;currentStroke={id:uid(),tool:activeTool,points:[p]};
@@ -480,7 +480,13 @@ function undoLastAction(sourceBtn=null){
 }
 $('undoBtn').addEventListener('click',()=>undoLastAction($('undoBtn')));
 $('mapUndoBtn')?.addEventListener('click',()=>undoLastAction($('mapUndoBtn')));
-$('clearAnnotationsBtn').addEventListener('click',()=>{if(confirm('Clear all obstacles, planned lines, review lines, and markers?')){strokes=[];markers=[];obstacles=[];actionHistory=[];selectedMarkerId=null;selectedObstacleId=null;linkTargetObstacleId=null;hideMarkerEditor();hideObstacleEditor();renderMarkerList();renderObstacleList();refreshObstacleSelect();drawCanvas()}});
+$('clearAnnotationsBtn').addEventListener('click',()=>{
+  if(!confirm('Clear all obstacles, planned lines, review lines, and markers?'))return;
+  const changed=strokes.length||markers.length||obstacles.length;
+  strokes=[];markers=[];obstacles=[];actionHistory=[];selectedMarkerId=null;selectedObstacleId=null;linkTargetObstacleId=null;
+  if(changed)markPlannerDirty();
+  hideMarkerEditor();hideObstacleEditor();renderMarkerList();renderObstacleList();refreshObstacleSelect();drawCanvas();
+});
 $('mapUpload').addEventListener('change',e=>{const f=e.target.files?.[0];if(!f)return;const rd=new FileReader();rd.onload=()=>{loadBackground(rd.result);markPlannerDirty()};rd.readAsDataURL(f)});
 $('mapNavBtn')?.addEventListener('click',()=>setMapNavMode(!mapNavMode));
 $('mapResetBtn')?.addEventListener('click',resetMapView);
@@ -493,12 +499,12 @@ function showMarkerEditor(m){selectedMarkerId=m.id;refreshObstacleSelect();$('ma
 function hideMarkerEditor(){$('markerEditor').classList.add('hidden')}
 $('closeMarkerEditor').addEventListener('click',()=>{selectedMarkerId=null;hideMarkerEditor();renderMarkerList();drawCanvas()});
 $('saveMarkerBtn').addEventListener('click',()=>{const m=markers.find(x=>x.id===selectedMarkerId);if(!m)return;m.kind=$('editMarkerKind').value;m.obstacleId=$('editMarkerObstacle').value||null;m.label=$('editMarkerLabel').value.trim();m.layer=m.kind==='issue'?'review':m.layer;renderMarkerList();drawCanvas();toast('Marker updated.')});
-$('deleteMarkerBtn').addEventListener('click',()=>{if(!selectedMarkerId)return;markers=markers.filter(x=>x.id!==selectedMarkerId);selectedMarkerId=null;hideMarkerEditor();renderMarkerList();drawCanvas();toast('Marker deleted.')});
+$('deleteMarkerBtn').addEventListener('click',()=>{if(!selectedMarkerId)return;markers=markers.filter(x=>x.id!==selectedMarkerId);markPlannerDirty();selectedMarkerId=null;hideMarkerEditor();renderMarkerList();drawCanvas();toast('Marker deleted.')});
 
 function renderObstacleList(){const list=$('obstacleList'),wrap=$('obstacleListWrap');if(!obstacles.length){wrap.classList.add('hidden');list.innerHTML='';refreshObstacleSelect();refreshVideoObstacleSelect();renderRunTimeline();return}wrap.classList.remove('hidden');list.innerHTML=[...obstacles].sort((a,b)=>a.number-b.number).map(o=>{const t=obstacleType(o.type);const cueCount=markers.filter(m=>m.obstacleId===o.id).length;const vn=[...videoNotes].filter(n=>n.obstacleId===o.id).sort((a,b)=>a.time-b.time)[0];return`<div class="markerItem ${o.id===selectedObstacleId?'selected':''}"><span class="obstacleCode">${o.number}</span><div class="markerItemText"><div class="strong small">${esc(t.name)}${cueCount?`<span class="linkedBadge">${cueCount} cue${cueCount===1?'':'s'}</span>`:''}${vn?`<span class="videoLinked">▶ ${formatVideoTime(vn.time)}</span>`:''}</div><div class="muted small">${esc(o.note||t.code)}</div></div>${vn?`<button data-seek-obstacle="${o.id}">Video</button>`:''}<button data-edit-obstacle="${o.id}">Edit</button></div>`}).join('');refreshObstacleSelect();refreshVideoObstacleSelect();renderRunTimeline()}
 function showObstacleEditor(o){selectedObstacleId=o.id;$('obstacleEditor').classList.remove('hidden');$('editObstacleNumber').value=o.number;$('editObstacleType').value=o.type;$('editObstacleNote').value=o.note||''}
 function hideObstacleEditor(){$('obstacleEditor').classList.add('hidden')}
-function deleteObstacleById(id){obstacles=obstacles.filter(o=>o.id!==id);markers.forEach(m=>{if(m.obstacleId===id)m.obstacleId=null});videoNotes.forEach(n=>{if(n.obstacleId===id)n.obstacleId=null});if(selectedObstacleId===id){selectedObstacleId=null;hideObstacleEditor()}if(linkTargetObstacleId===id)linkTargetObstacleId=null;refreshObstacleSelect();renderMarkerList();renderObstacleList()}
+function deleteObstacleById(id){if(obstacleById(id))markPlannerDirty();obstacles=obstacles.filter(o=>o.id!==id);markers.forEach(m=>{if(m.obstacleId===id)m.obstacleId=null});videoNotes.forEach(n=>{if(n.obstacleId===id)n.obstacleId=null});if(selectedObstacleId===id){selectedObstacleId=null;hideObstacleEditor()}if(linkTargetObstacleId===id)linkTargetObstacleId=null;refreshObstacleSelect();renderMarkerList();renderObstacleList()}
 document.addEventListener('click',e=>{const b=e.target.closest('[data-edit-obstacle]');if(!b)return;const o=obstacles.find(x=>x.id===b.dataset.editObstacle);if(!o)return;selectedMarkerId=null;hideMarkerEditor();selectedObstacleId=o.id;linkTargetObstacleId=o.id;showObstacleEditor(o);setActiveToolKeepSelection('select');renderMarkerList();renderObstacleList();drawCanvas()});
 $('closeObstacleEditor').addEventListener('click',()=>{selectedObstacleId=null;hideObstacleEditor();renderObstacleList();drawCanvas()});
 $('saveObstacleBtn').addEventListener('click',()=>{const o=obstacles.find(x=>x.id===selectedObstacleId);if(!o)return;const n=Math.max(1,Number($('editObstacleNumber').value)||1);o.number=n;o.type=$('editObstacleType').value;o.note=$('editObstacleNote').value.trim();renderObstacleList();renderMarkerList();refreshObstacleSelect();drawCanvas();toast('Obstacle updated.')});
